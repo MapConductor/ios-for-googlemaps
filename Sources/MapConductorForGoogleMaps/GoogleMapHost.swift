@@ -29,7 +29,7 @@ public final class GoogleMapHost: MapViewCoordinatorBase<GoogleMapViewState>, GM
     private var polylineController: GoogleMapPolylineController?
     private var polygonController: GoogleMapPolygonController?
     private var hullPolygonController: GoogleMapPolygonController?
-    private var overlayScope: MapOverlayScope?
+    private var binder: MapViewBinder?
     private var infoBubbleCoordinator: InfoBubbleOverlayCoordinator?
     private lazy var strategyManager = StrategyMarkerManager<GMSMarker, GoogleMapMarkerRenderer>(
         makeRenderer: { [weak self] strategy in
@@ -123,14 +123,15 @@ public final class GoogleMapHost: MapViewCoordinatorBase<GoogleMapViewState>, GM
         controller.registerOverlayController(rasterController)
         controller.clearOverlaysHandler = { [weak self] in await self?.clearOverlays() }
 
-        let overlayScope = MapOverlayScope()
-        self.overlayScope = overlayScope
-        bindOverlayCollector(overlayScope.circleCollector, to: circleController)
-        bindOverlayCollector(overlayScope.polylineCollector, to: polylineController)
-        bindOverlayCollector(overlayScope.polygonCollector, to: polygonController)
-        bindOverlayCollector(overlayScope.rasterLayerCollector, to: rasterController)
-        bindOverlayCollector(overlayScope.groundImageCollector, to: groundImageController)
-
+        let binder = MapViewBinder()
+        self.binder = binder
+        binder.bindOverlays(
+            circles: OverlaySink(circleController),
+            polylines: OverlaySink(polylineController),
+            polygons: OverlaySink(polygonController),
+            groundImages: OverlaySink(groundImageController),
+            rasterLayers: OverlaySink(rasterController)
+        )
         self.infoBubbleCoordinator = InfoBubbleOverlayCoordinator(
             container: infoBubbleContainer,
             project: { [weak self] point in
@@ -201,8 +202,8 @@ public final class GoogleMapHost: MapViewCoordinatorBase<GoogleMapViewState>, GM
         hullPolygonController = nil
         circleController?.unbind()
         circleController = nil
-        overlayScope?.clear()
-        overlayScope = nil
+        binder?.unbindOverlays()
+        binder = nil
         infoBubbleCoordinator?.unbind()
         infoBubbleCoordinator = nil
         strategyManager.clear()
@@ -215,17 +216,13 @@ public final class GoogleMapHost: MapViewCoordinatorBase<GoogleMapViewState>, GM
         }
         infoBubbleCoordinator?.syncInfoBubbles(content.infoBubbles)
         markerController?.tilingOptions = content.markerTilingOptions
-        markerController?.syncMarkers(content.markers)
-        overlayScope?.circleCollector.sync(content.circles.map { $0.state })
-        overlayScope?.polylineCollector.sync(content.polylines.map { $0.state })
-        overlayScope?.polygonCollector.sync(content.polygons.map { $0.state })
+        let hostContent = binder?.apply(content)
+        markerController?.syncMarkers(hostContent?.markers ?? content.markers)
         polygonController?.tiler?.refreshIfServerMoved()
-        if polylineController?.tiler?.setOptions(content.polylineTilingOptions) == true { overlayScope?.polylineCollector.flush() }
-        if circleController?.tiler?.setOptions(content.circleTilingOptions) == true { overlayScope?.circleCollector.flush() }
+        if polylineController?.tiler?.setOptions(content.polylineTilingOptions) == true { binder?.scope.polylineCollector.flush() }
+        if circleController?.tiler?.setOptions(content.circleTilingOptions) == true { binder?.scope.circleCollector.flush() }
         polylineController?.tiler?.refreshIfServerMoved()
         circleController?.tiler?.refreshIfServerMoved()
-        overlayScope?.rasterLayerCollector.sync(content.rasterLayers.map { $0.state })
-        overlayScope?.groundImageCollector.sync(content.groundImages.map { $0.state })
         for handler in content.polygonSyncHandlers {
             let hullController = hullPolygonController
             handler.bindPolygonSync { [weak hullController] states in
