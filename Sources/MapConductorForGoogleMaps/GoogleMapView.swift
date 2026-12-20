@@ -71,30 +71,6 @@ public struct GoogleMapView: View {
     }
 }
 
-final class GoogleMapWrapperView: UIView {
-    let mapView: GMSMapView
-    let overlayContainer: UIView
-
-    init(mapView: GMSMapView, overlayContainer: UIView) {
-        self.mapView = mapView
-        self.overlayContainer = overlayContainer
-        super.init(frame: .zero)
-
-        addSubview(mapView)
-        addSubview(overlayContainer)
-    }
-
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
-
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        mapView.frame = bounds
-        overlayContainer.frame = bounds
-    }
-}
-
 private struct GoogleMapViewRepresentable: UIViewRepresentable {
     @ObservedObject var state: GoogleMapViewState
     let cameraRestriction: CameraRestriction?
@@ -106,11 +82,11 @@ private struct GoogleMapViewRepresentable: UIViewRepresentable {
     func makeCoordinator() -> GoogleMapHost {
         GoogleMapHost(state: state, handlers: handlers)
     }
-    func makeUIView(context: Context) -> GoogleMapWrapperView {
-        context.coordinator.makeWrapperView(cameraRestriction: cameraRestriction, content: content)
+    func makeUIView(context: Context) -> MapHostView<GMSMapView> {
+        context.coordinator.makeHostView(cameraRestriction: cameraRestriction, content: content)
     }
 
-    func updateUIView(_ uiView: GoogleMapWrapperView, context: Context) {
+    func updateUIView(_ uiView: MapHostView<GMSMapView>, context: Context) {
         // Every evaluation of the app's `body` lands here; most calls do
         // nothing. See `MapViewStyleHost.apply`.
         context.coordinator.applyStyle(style, onDiagnostics: onStyleDiagnostics)
@@ -120,9 +96,9 @@ private struct GoogleMapViewRepresentable: UIViewRepresentable {
         context.coordinator.updateInfoBubbleLayouts()
     }
 
-    static func dismantleUIView(_ uiView: GoogleMapWrapperView, coordinator: GoogleMapHost) {
+    static func dismantleUIView(_ uiView: MapHostView<GMSMapView>, coordinator: GoogleMapHost) {
         coordinator.disposeStyle()
         coordinator.unbind()
-        uiView.mapView.delegate = nil
+        uiView.map.delegate = nil
     }
 }

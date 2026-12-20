@@ -238,9 +238,9 @@ public final class GoogleMapHost: MapViewCoordinatorBase<GoogleMapViewState>, GM
     }
 
 
-    /// 非 SwiftUI ホスト向け。`UIView` として返す（`GoogleMapWrapperView` はモジュール内部型）。
+    /// 非 SwiftUI ホスト向け。`UIView` として返す（中身は `makeHostView` と同じ `MapHostView`）。
     public func makeMapView(cameraRestriction: CameraRestriction?, content: MapViewContent) -> UIView {
-        makeWrapperView(cameraRestriction: cameraRestriction, content: content)
+        makeHostView(cameraRestriction: cameraRestriction, content: content)
     }
 
     /// `updateUIView` のうちネイティブビューへ直接書く分。非 SwiftUI ホストは state を変えたあとに呼ぶ。
@@ -259,7 +259,10 @@ public final class GoogleMapHost: MapViewCoordinatorBase<GoogleMapViewState>, GM
     }
 
     /// 地図の組み立て手順。SwiftUI の `makeUIView` から移したもの。
-    func makeWrapperView(cameraRestriction: CameraRestriction?, content: MapViewContent) -> GoogleMapWrapperView {
+    ///
+    /// 返すのは ios-sdk-core の `MapHostView`。吹き出しのコンテナを地図の上へ兄弟として
+    /// 重ねる（地図ビューの中に入れるとアクセシビリティから見えない。他のプロバイダも同じ器）。
+    func makeHostView(cameraRestriction: CameraRestriction?, content: MapViewContent) -> MapHostView<GMSMapView> {
         if let sdkInitialize = handlers.sdkInitialize {
             Self.runOnce(sdkInitialize)
         }
@@ -273,10 +276,7 @@ public final class GoogleMapHost: MapViewCoordinatorBase<GoogleMapViewState>, GM
         mapView.settings.tiltGestures = state.uiSettings.tiltGesture
         mapView.delegate = self
 
-        let wrapper = GoogleMapWrapperView(mapView: mapView, overlayContainer: infoBubbleContainer)
-        wrapper.backgroundColor = .clear
-
-        attachInfoBubbleContainer(to: wrapper)
+        let wrapper = MapHostView(map: mapView, coordinator: self)
         self.mapView = mapView
         bind(state: state, mapView: mapView)
         // android-for-googlemaps の GoogleMapView.kt がコントローラ生成直後に
