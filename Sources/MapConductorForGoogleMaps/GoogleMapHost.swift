@@ -31,6 +31,7 @@ public final class GoogleMapHost: MapViewCoordinatorBase<GoogleMapViewState>, GM
     private var hullPolygonController: GoogleMapPolygonController?
     private var binder: MapViewBinder?
     private var infoBubbleCoordinator: InfoBubbleOverlayCoordinator?
+    private var markerAnimationCoordinator: MarkerAnimationOverlayCoordinator?
     private lazy var strategyManager = StrategyMarkerManager<GMSMarker, GoogleMapMarkerRenderer>(
         makeRenderer: { [weak self] strategy in
             guard let mapView = self?.mapView else { fatalError("mapView unavailable") }
@@ -125,14 +126,7 @@ public final class GoogleMapHost: MapViewCoordinatorBase<GoogleMapViewState>, GM
 
         let binder = MapViewBinder()
         self.binder = binder
-        binder.bindOverlays(
-            circles: OverlaySink(circleController),
-            polylines: OverlaySink(polylineController),
-            polygons: OverlaySink(polygonController),
-            groundImages: OverlaySink(groundImageController),
-            rasterLayers: OverlaySink(rasterController)
-        )
-        self.infoBubbleCoordinator = InfoBubbleOverlayCoordinator(
+        let infoBubbleCoordinator = InfoBubbleOverlayCoordinator(
             container: infoBubbleContainer,
             project: { [weak self] point in
                 guard let mapView = self?.mapView else { return nil }
@@ -148,17 +142,29 @@ public final class GoogleMapHost: MapViewCoordinatorBase<GoogleMapViewState>, GM
                 return MarkerIconMetrics(size: icon.size, anchor: icon.anchor, infoAnchor: icon.infoAnchor)
             }
         )
+        self.infoBubbleCoordinator = infoBubbleCoordinator
 
         // Screen-space marker animation layer: shares the info-bubble
         // container (inserted below the bubbles) and the same projection.
-        markerController.renderer.animationOverlay = MarkerAnimationOverlayCoordinator(
+        markerAnimationCoordinator = MarkerAnimationOverlayCoordinator(
             container: infoBubbleContainer,
             project: { [weak self] point in
                 guard let mapView = self?.mapView else { return nil }
                 let coordinate = CLLocationCoordinate2D(latitude: point.latitude, longitude: point.longitude)
                 return mapView.projection.point(for: coordinate)
             },
-            projectionGate: screenProjectionGate(feature: "marker animation overlay")
+            projectionGate: screenProjectionGate(feature: "marker animation overlay"),
+            store: binder.scope.markerAnimations
+        )
+        binder.bindOverlays(
+            markers: OverlaySink(markerController),
+            circles: OverlaySink(circleController),
+            polylines: OverlaySink(polylineController),
+            polygons: OverlaySink(polygonController),
+            groundImages: OverlaySink(groundImageController),
+            rasterLayers: OverlaySink(rasterController),
+            infoBubbles: infoBubbleCoordinator,
+            markerAnimations: { [weak markerController] in markerController?.renderer.animationOverlay = $0 }
         )
     }
 
@@ -186,8 +192,12 @@ public final class GoogleMapHost: MapViewCoordinatorBase<GoogleMapViewState>, GM
         state.setController(nil)
         state.setMapViewHolder(nil)
         controller = nil
-        markerController?.renderer.animationOverlay?.unbind()
-        markerController?.renderer.animationOverlay = nil
+        // Finishes the running marker animations and takes the bubbles off.
+        binder?.unbindOverlays()
+        binder = nil
+        markerAnimationCoordinator?.unbind()
+        markerAnimationCoordinator = nil
+        infoBubbleCoordinator = nil
         markerController?.unbind()
         markerController = nil
         groundImageController?.unbind()
@@ -202,10 +212,6 @@ public final class GoogleMapHost: MapViewCoordinatorBase<GoogleMapViewState>, GM
         hullPolygonController = nil
         circleController?.unbind()
         circleController = nil
-        binder?.unbindOverlays()
-        binder = nil
-        infoBubbleCoordinator?.unbind()
-        infoBubbleCoordinator = nil
         strategyManager.clear()
     }
 
@@ -214,13 +220,12 @@ public final class GoogleMapHost: MapViewCoordinatorBase<GoogleMapViewState>, GM
             polylineController?.setCurrentCameraPosition(currentCameraPosition(from: mapView))
             circleController?.setCurrentCameraPosition(currentCameraPosition(from: mapView))
         }
-        infoBubbleCoordinator?.syncInfoBubbles(content.infoBubbles)
-        markerController?.tilingOptions = content.markerTilingOptions
-        let hostContent = binder?.apply(content)
-        markerController?.syncMarkers(hostContent?.markers ?? content.markers)
+        binder?.apply(content)
+        markerController?.tilingOptions = binder?.scope.markerTilingOptions ?? .Default
+        markerController?.refreshTilesIfServerMoved()
         polygonController?.tiler?.refreshIfServerMoved()
-        if polylineController?.tiler?.setOptions(content.polylineTilingOptions) == true { binder?.scope.polylineCollector.flush() }
-        if circleController?.tiler?.setOptions(content.circleTilingOptions) == true { binder?.scope.circleCollector.flush() }
+        if polylineController?.tiler?.setOptions(binder?.scope.polylineTilingOptions ?? .Default) == true { binder?.scope.polylineCollector.flush() }
+        if circleController?.tiler?.setOptions(binder?.scope.circleTilingOptions ?? .Default) == true { binder?.scope.circleCollector.flush() }
         polylineController?.tiler?.refreshIfServerMoved()
         circleController?.tiler?.refreshIfServerMoved()
         for handler in content.polygonSyncHandlers {

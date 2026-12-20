@@ -1,4 +1,3 @@
-import Combine
 import CoreLocation
 import GoogleMaps
 @_spi(MapConductorDriver) import MapConductorCore
@@ -6,9 +5,6 @@ import GoogleMaps
 @MainActor
 final class GoogleMapMarkerController: AbstractMarkerController<GMSMarker, GoogleMapMarkerRenderer> {
     private weak var mapView: GMSMapView?
-
-    private var markerStatesById: [String: MarkerState] = [:]
-    private var markerSubscriptions: [String: AnyCancellable] = [:]
 
     private let onUpdateInfoBubble: (String) -> Void
 
@@ -21,77 +17,11 @@ final class GoogleMapMarkerController: AbstractMarkerController<GMSMarker, Googl
         super.init(markerManager: markerManager, renderer: renderer)
     }
 
-    /// 同一一覧の再送を見抜く門番。詳細は型のコメントに。
-    private var syncIdentity = MarkerListIdentity()
-
-    func syncMarkers(_ markers: [Marker]) {
-        // 同じ一覧の再送は入口で帰す。SwiftUI はカメラが動くたびに body を
-        // 再評価し、そのたびに全マーカーがここへ来る。なぜそれが実害か
-        // （144k 件で操作の 89% が凍った）は core の MarkerListIdentity に。
-        guard syncIdentity.shouldProcess(markers) else {
-            refreshTileLayerIfNeeded()
-            return
-        }
-        let newIds = Set(markers.map { $0.id })
-        let oldIds = Set(markerStatesById.keys)
-
-        var newStatesById: [String: MarkerState] = [:]
-        var shouldSyncList = false
-
-        for marker in markers {
-            let state = marker.state
-            if let existingState = markerStatesById[state.id], existingState !== state {
-                markerSubscriptions[state.id]?.cancel()
-                markerSubscriptions.removeValue(forKey: state.id)
-                // State instance changed: ensure controller updates entity reference.
-                shouldSyncList = true
-            }
-            newStatesById[state.id] = state
-            if !markerManager.hasEntity(state.id) {
-                shouldSyncList = true
-            }
-        }
-
-        if oldIds != newIds {
-            shouldSyncList = true
-        }
-
-        markerStatesById = newStatesById
-
-        let removedIds = oldIds.subtracting(newIds)
-        for id in removedIds {
-            markerSubscriptions[id]?.cancel()
-            markerSubscriptions.removeValue(forKey: id)
-        }
-
-        if shouldSyncList {
-            Task { [weak self] in
-                guard let self else { return }
-                MCLog.marker("GoogleMapMarkerController.syncMarkers -> add()")
-                await self.add(data: markers.map { $0.state })
-            }
-        } else {
-            refreshTileLayerIfNeeded()
-        }
-
-        for marker in markers {
-            subscribeToMarker(marker.state)
-            onUpdateInfoBubble(marker.id)
-        }
-    }
-
-    private func subscribeToMarker(_ state: MarkerState) {
-        guard markerSubscriptions[state.id] == nil else { return }
-        markerSubscriptions[state.id] = state.onChange { [weak self] in
-            guard let self else { return }
-            guard self.markerStatesById[state.id] != nil else { return }
-            MCLog.marker("GoogleMapMarkerController.onChange id=\(state.id) anim=\(String(describing: state.getAnimation()))")
-            Task { [weak self] in
-                guard let self else { return }
-                await self.update(state: state)
-                self.onUpdateInfoBubble(state.id)
-            }
-        }
+    /// The tile server may have been restarted on another port: called on
+    /// every content, as the list itself (from the scope's marker collector,
+    /// ``MapViewBinder``) only comes when it changes.
+    func refreshTilesIfServerMoved() {
+        refreshTileLayerIfNeeded()
     }
 
     func getMarkerState(for id: String) -> MarkerState? {
@@ -367,9 +297,6 @@ final class GoogleMapMarkerController: AbstractMarkerController<GMSMarker, Googl
     }
 
     func unbind() {
-        markerSubscriptions.values.forEach { $0.cancel() }
-        markerSubscriptions.removeAll()
-        markerStatesById.removeAll()
         tileTileLayer?.map = nil
         tileTileLayer = nil
         if let routeId = tileRouteId {
