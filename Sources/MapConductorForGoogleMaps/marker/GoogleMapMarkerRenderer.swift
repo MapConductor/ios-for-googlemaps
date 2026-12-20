@@ -31,7 +31,7 @@ final class GoogleMapMarkerRenderer: MarkerOverlayRendererProtocol, MarkerDrawOr
     /// When set, drop/bounce animations run on the screen-space overlay layer
     /// (projection-independent: correct on tilted/rotated/globe views) and the
     /// native marker is hidden for the duration via opacity.
-    var animationOverlay: MarkerAnimationOverlayCoordinator?
+    var animationOverlay: (any MarkerAnimationOverlayHost)?
 
     init(mapView: GMSMapView?, markerManager: MarkerManager<GMSMarker>) {
         self.mapView = mapView
