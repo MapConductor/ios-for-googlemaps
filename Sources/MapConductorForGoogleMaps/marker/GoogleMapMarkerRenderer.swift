@@ -18,6 +18,8 @@ final class GoogleMapMarkerRenderer: MarkerOverlayRendererProtocol, MarkerDrawOr
     /// 重なり順を出すときの地図の向き（``MarkerDrawOrder``）。回すとコントローラが差し替える。
     private var drawOrderFrame: MarkerDrawOrder.Frame = .northUp
     private let markerManager: MarkerManager<GMSMarker>
+    /// The overlay runs of each marker's animations: the latest one shows the marker.
+    private let animationRuns = MarkerAnimationRuns()
     private var markerAnimationRunners: [String: MarkerAnimationRunner] = [:]
     private var deferredAnimateAttemptsById: [String: Int] = [:]
     private var lastAnimationUpdateTimeById: [String: CFTimeInterval] = [:]
@@ -110,25 +112,27 @@ final class GoogleMapMarkerRenderer: MarkerOverlayRendererProtocol, MarkerDrawOr
         // Unlike the geo-interpolation fallback below, this needs no projection
         // sanity checks or deferrals, and stays correct on tilted/rotated maps.
         if let overlay = animationOverlay {
-            marker.opacity = 0
             animateStartListener?(entity.state)
             let icon = (entity.state.icon ?? DefaultMarkerIcon()).toBitmapIcon()
-            overlay.start(MarkerAnimationOverlayEntry(
-                id: entity.state.id,
+            let id = entity.state.id
+            animationRuns.play(
+                on: overlay,
                 state: entity.state,
                 icon: icon,
                 animation: animation,
                 duration: duration,
-                onFinished: { [weak self] in
+                hide: { marker.opacity = 0 },
+                show: { [weak self] in
+                    // The marker registered now: the controller may have replaced it.
+                    guard let current = self?.markerManager.getEntity(id)?.marker else { return }
                     CATransaction.begin()
                     CATransaction.setDisableActions(true)
                     CATransaction.setAnimationDuration(0)
-                    marker.opacity = 1
+                    current.opacity = 1
                     CATransaction.commit()
-                    entity.state.animate(nil)
-                    self?.animateEndListener?(entity.state)
-                }
-            ))
+                },
+                ended: { [weak self] in self?.animateEndListener?(entity.state) }
+            )
             return
         }
 
