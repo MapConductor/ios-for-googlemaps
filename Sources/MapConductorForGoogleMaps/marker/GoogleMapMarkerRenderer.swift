@@ -4,9 +4,7 @@ import GoogleMaps
 @_spi(MapConductorDriver) import MapConductorCore
 
 @MainActor
-final class GoogleMapMarkerRenderer: MarkerOverlayRendererProtocol, MarkerDrawOrderFrameReceiver {
-    typealias ActualMarker = GMSMarker
-
+final class GoogleMapMarkerRenderer: AbstractMarkerOverlayRenderer<GMSMarker>, MarkerDrawOrderFrameReceiver {
     /// 同じ zIndex の中を何段に分けるか。±(zIndexSpan + 1) × 2^19 ≈ ±1.07e9 で Int32 に収まる。
     /// 緯度で約 0.00034 度（数十 m）ごとに区別できる。
     static let zIndexTieSteps = 1 << 19
@@ -18,8 +16,6 @@ final class GoogleMapMarkerRenderer: MarkerOverlayRendererProtocol, MarkerDrawOr
     /// 重なり順を出すときの地図の向き（``MarkerDrawOrder``）。回すとコントローラが差し替える。
     private var drawOrderFrame: MarkerDrawOrder.Frame = .northUp
     private let markerManager: MarkerManager<GMSMarker>
-    /// The overlay runs of each marker's animations: the latest one shows the marker.
-    private let animationRuns = MarkerAnimationRuns()
     private var markerAnimationRunners: [String: MarkerAnimationRunner] = [:]
     private var deferredAnimateAttemptsById: [String: Int] = [:]
     private var lastAnimationUpdateTimeById: [String: CFTimeInterval] = [:]
@@ -27,17 +23,10 @@ final class GoogleMapMarkerRenderer: MarkerOverlayRendererProtocol, MarkerDrawOr
     private var pendingChangeParams: [MarkerOverlayChangeParams<GMSMarker>] = []
     private var pendingChangeTask: Task<Void, Never>?
 
-    var animateStartListener: OnMarkerEventHandler?
-    var animateEndListener: OnMarkerEventHandler?
-
-    /// When set, drop/bounce animations run on the screen-space overlay layer
-    /// (projection-independent: correct on tilted/rotated/globe views) and the
-    /// native marker is hidden for the duration via opacity.
-    var animationOverlay: (any MarkerAnimationOverlayHost)?
-
     init(mapView: GMSMapView?, markerManager: MarkerManager<GMSMarker>) {
         self.mapView = mapView
         self.markerManager = markerManager
+        super.init()
     }
 
     deinit {
@@ -49,7 +38,7 @@ final class GoogleMapMarkerRenderer: MarkerOverlayRendererProtocol, MarkerDrawOr
         markerAnimationRunners.removeAll()
     }
 
-    func onAdd(data: [MarkerOverlayAddParams]) async -> [GMSMarker?] {
+    override func onAdd(data: [MarkerOverlayAddParams]) async -> [GMSMarker?] {
         guard let mapView else { return [] }
         MCLog.marker("GoogleMapMarkerRenderer.onAdd count=\(data.count)")
         return data.map { params in
@@ -61,7 +50,7 @@ final class GoogleMapMarkerRenderer: MarkerOverlayRendererProtocol, MarkerDrawOr
         }
     }
 
-    func onChange(data: [MarkerOverlayChangeParams<GMSMarker>]) async -> [GMSMarker?] {
+    override func onChange(data: [MarkerOverlayChangeParams<GMSMarker>]) async -> [GMSMarker?] {
         if !data.isEmpty { MCLog.marker("GoogleMapMarkerRenderer.onChange count=\(data.count)") }
         let now = CACurrentMediaTime()
         if now - lastChangeBatchTime < Self.minAnimationUpdateInterval {
@@ -73,7 +62,7 @@ final class GoogleMapMarkerRenderer: MarkerOverlayRendererProtocol, MarkerDrawOr
         return applyChangeParams(data)
     }
 
-    func onRemove(data: [MarkerEntity<GMSMarker>]) async {
+    override func onRemove(data: [MarkerEntity<GMSMarker>]) async {
         for entity in data {
             markerAnimationRunners[entity.state.id]?.stop()
             markerAnimationRunners.removeValue(forKey: entity.state.id)
@@ -81,7 +70,7 @@ final class GoogleMapMarkerRenderer: MarkerOverlayRendererProtocol, MarkerDrawOr
         }
     }
 
-    func onAnimate(entity: MarkerEntity<GMSMarker>) async {
+    override func onAnimate(entity: MarkerEntity<GMSMarker>) async {
         guard markerAnimationRunners[entity.state.id] == nil else { return }
         guard let animation = entity.state.getAnimation() else { return }
 
@@ -111,30 +100,7 @@ final class GoogleMapMarkerRenderer: MarkerOverlayRendererProtocol, MarkerDrawOr
         // Preferred path: animate the marker image on the screen-space overlay.
         // Unlike the geo-interpolation fallback below, this needs no projection
         // sanity checks or deferrals, and stays correct on tilted/rotated maps.
-        if let overlay = animationOverlay {
-            animateStartListener?(entity.state)
-            let icon = (entity.state.icon ?? DefaultMarkerIcon()).toBitmapIcon()
-            let id = entity.state.id
-            animationRuns.play(
-                on: overlay,
-                state: entity.state,
-                icon: icon,
-                animation: animation,
-                duration: duration,
-                hide: { marker.opacity = 0 },
-                show: { [weak self] in
-                    // The marker registered now: the controller may have replaced it.
-                    guard let current = self?.markerManager.getEntity(id)?.marker else { return }
-                    CATransaction.begin()
-                    CATransaction.setDisableActions(true)
-                    CATransaction.setAnimationDuration(0)
-                    current.opacity = 1
-                    CATransaction.commit()
-                },
-                ended: { [weak self] in self?.animateEndListener?(entity.state) }
-            )
-            return
-        }
+        if animateOnOverlay(entity: entity) { return }
 
         if markerAnimationRunners.count >= Self.maxConcurrentAnimations {
             applyImmediatePosition(for: entity, to: marker)
@@ -264,7 +230,6 @@ final class GoogleMapMarkerRenderer: MarkerOverlayRendererProtocol, MarkerDrawOr
         await onAnimate(entity: entity)
     }
 
-
     private func applyImmediatePosition(
         for entity: MarkerEntity<GMSMarker>,
         to marker: GMSMarker
@@ -304,12 +269,21 @@ final class GoogleMapMarkerRenderer: MarkerOverlayRendererProtocol, MarkerDrawOr
         CATransaction.commit()
     }
 
-    func onPostProcess() async {
+    override func setMarkerVisible(_ entity: MarkerEntity<GMSMarker>, visible: Bool) {
+        guard let marker = entity.marker else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        CATransaction.setAnimationDuration(0)
+        marker.opacity = visible ? 1 : 0
+        CATransaction.commit()
+    }
+
+    override func onPostProcess() async {
         // No-op: Google Maps applies changes directly on each marker.
         _ = markerManager
     }
 
-    func unbind() {
+    override func unbind() {
         markerAnimationRunners.values.forEach { $0.stop() }
         markerAnimationRunners.removeAll()
         pendingChangeTask?.cancel()
