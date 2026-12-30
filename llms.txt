@@ -25,7 +25,7 @@ Provider-specific MapConductor implementation for Google Maps on iOS. This modul
 ## Build/Integration
 - Swift Package Manager module name: `MapConductorForGoogleMaps`
 - Depends on `MapConductorCore` and `GoogleMaps` (Google Maps SDK for iOS)
-- Minimum platform: iOS 16 (see `Package.swift`)
+- Minimum platform: iOS 17 (see `Package.swift`)
 
 ## Notes for LLMs
 - Keep Google Maps–specific behavior isolated here; avoid leaking into core.
