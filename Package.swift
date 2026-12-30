@@ -12,7 +12,8 @@ let coreDependency: Package.Dependency = usingLocalCore
 let package = Package(
     name: "mapconductor-for-googlemaps",
     platforms: [
-        .iOS(.v16),
+        // Google Maps SDK 11.3.0 以降が iOS 17 を要求する。
+        .iOS(.v17),
     ],
     products: [
         // Products define the executables and libraries a package produces, making them visible to other packages.
@@ -24,8 +25,7 @@ let package = Package(
     ],
     dependencies: [
         coreDependency,
-        // 11.3.0 から iOS 17 が必要。iOS 16 を保つため 11.2.x に留める。
-        .package(url: "https://github.com/googlemaps/ios-maps-sdk", "11.2.0"..<"11.3.0"),
+        .package(url: "https://github.com/googlemaps/ios-maps-sdk", from: "11.4.0"),
     ],
     targets: [
         // Targets are the basic building blocks of a package, defining a module or a test suite.
