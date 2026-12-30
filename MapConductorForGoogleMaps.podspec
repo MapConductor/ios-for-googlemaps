@@ -6,9 +6,7 @@ Pod::Spec.new do |s|
   s.author = "MapConductor"
   s.homepage = "https://github.com/MapConductor/ios-for-googlemaps"
   s.source = { :git => "https://github.com/MapConductor/ios-for-googlemaps.git", :tag => s.version.to_s }
-  # Package.swift は iOS 17（GoogleMaps 11.3+ の要件）。CocoaPods は trunk に 10.15.0 までしか
-  # 無く iOS 16 で足りるので 16.0 のまま（RN の reactnative-for-googlemaps は 16.1 を宣言している）。
-  s.platform = :ios, "16.0"
+  s.platform = :ios, "17.0"
   s.swift_version = "5.9"
   s.source_files = "Sources/MapConductorForGoogleMaps/**/*.swift"
   # GoogleMaps on trunk ships a static xcframework; without this, lint fails with "transitive dependencies that include statically linked binaries".
